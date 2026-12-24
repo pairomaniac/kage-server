@@ -891,7 +891,8 @@ bool OuttriggerServer::handlePacket(Player *player, const uint8_t *data, size_t 
 			}
 			Room *room = player->getRoom();
 			if (room != nullptr)
-				room->setGameData(player, &data[0x12]);
+				// previous state at offset 0x12, newest at 0x24
+				room->setGameData(player, &data[len >= 0x36 ? 0x24 : 0x12]);
 			break;
 		}
 
