@@ -786,6 +786,29 @@ void LobbyServer::dump(const uint8_t* data, size_t len)
 		player->getRoom()->writeNetdump(data, len, source);
 }
 
+// Returns false if the player died, respawned or was teleported between the two states
+static bool sameMove(const uint8_t *previous, const uint8_t *newest)
+{
+	for (const uint8_t *state : { previous, newest })
+	{
+		// special values instead of the score
+		if ((state[8] >> 1) >= 0x7c)
+			return false;
+		// dead flag in the buttons
+		for (int i = 4; i < 8; i++)
+			if (state[i] & 0x80)
+				return false;
+	}
+	// position at offset 12
+	for (int i = 12; i < 18; i += 2)
+	{
+		int16_t distance = (int16_t)(read16(newest, i) - read16(previous, i));
+		if (distance > 1000 || distance < -1000)
+			return false;
+	}
+	return true;
+}
+
 bool OuttriggerServer::handlePacket(Player *player, const uint8_t *data, size_t len)
 {
 	uint16_t flags = read16(data, 0);
@@ -891,8 +914,17 @@ bool OuttriggerServer::handlePacket(Player *player, const uint8_t *data, size_t 
 			}
 			Room *room = player->getRoom();
 			if (room != nullptr)
+			{
 				// previous state at offset 0x12, newest at 0x24
-				room->setGameData(player, &data[len >= 0x36 ? 0x24 : 0x12]);
+				const uint8_t *previous = &data[0x12];
+				const uint8_t *newest = len >= 0x36 ? &data[0x24] : previous;
+				std::array<uint8_t, 18> state;
+				memcpy(state.data(), newest, state.size());
+				// the game replays the buttons from this position, so send where they started
+				if (sameMove(previous, newest))
+					memcpy(&state[10], &previous[10], 8);
+				room->setGameData(player, state.data());
+			}
 			break;
 		}
 
