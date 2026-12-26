@@ -451,6 +451,10 @@ private:
 	void report();
 	Lobby *listServer(const std::string& name, uint32_t& status);
 	uint32_t addressCode(const asio::ip::udp::endpoint& endpoint);
+	using Hosts = std::map<std::string, std::set<asio::ip::address>>;
+	bool addHost(const std::string& host);
+	void resolve(Hosts::iterator it);
+	bool isAllowed(const asio::ip::address& address) const;
 	bool isMasterUp() const {
 		return hasMaster && masterStatus == Listed && masterSeen + std::chrono::seconds(5) >= Clock::now();
 	}
@@ -463,15 +467,19 @@ private:
 	// On the master, by lobby id
 	std::map<uint32_t, GameServer> gameServers;
 	bool isMaster = false;
-	std::set<asio::ip::address> allowlist;	// anyone if empty
 	BLOWFISH_CTX codeKey;
 	// On the other servers
 	bool hasMaster = false;
-	asio::ip::udp::endpoint master;
+	asio::ip::udp::endpoint master;		// port 0 until its name is resolved
+	uint16_t masterPort = 0;
 	time_point masterSeen;
 	uint32_t masterStatus = Unverified;
 	uint32_t masterCode = 0;
 	asio::steady_timer reportTimer;
+	// The master's ALLOWLIST, or the host in MASTER_SERVER, with their addresses
+	Hosts hosts;
+	asio::ip::udp::resolver resolver;
+	asio::steady_timer resolveTimer;
 	static constexpr uint8_t ReportCommand = 0x7f;
 	static constexpr uint32_t ReportMagic = 0x4b41474e;
 	enum Status : uint32_t { Listed, Unverified, NotAllowed, BadName, NameTaken, Full };

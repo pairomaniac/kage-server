@@ -831,16 +831,67 @@ static bool sameMove(const uint8_t *previous, const uint8_t *newest)
 	return true;
 }
 
-static asio::ip::udp::endpoint parseEndpoint(const std::string& s)
+// Takes an address or a name. Names get their addresses in resolve().
+bool OuttriggerServer::addHost(const std::string& host)
 {
-	const auto colon = s.find(':');
-	const std::string port = colon == std::string::npos ? "" : s.substr(colon + 1);
 	std::error_code ec;
-	const auto address = asio::ip::make_address_v4(s.substr(0, colon), ec);
-	if (ec || port.empty() || port.length() > 5 || port.find_first_not_of("0123456789") != std::string::npos
-			|| std::stoi(port) == 0 || std::stoi(port) > 0xffff)
-		throw std::runtime_error("not an address:port: '" + s + "'");
-	return asio::ip::udp::endpoint(address, (uint16_t)std::stoi(port));
+	const auto address = asio::ip::make_address_v4(host, ec);
+	if (!ec)
+	{
+		hosts[host] = { address };
+		return true;
+	}
+	const std::string end = host.substr(host.rfind('.') + 1);
+	if (host.length() > 253 || !isalnum((uint8_t)host[0])
+			|| !std::all_of(host.begin(), host.end(), [](char c) { return isalnum((uint8_t)c) || c == '-' || c == '.'; })
+			|| end.find_first_not_of("0123456789") == std::string::npos)	// a mistyped address
+		return false;
+	hosts[host] = {};
+	return true;
+}
+
+// One name after another, and all again 30 s later. A name keeps its addresses if that fails.
+void OuttriggerServer::resolve(Hosts::iterator it)
+{
+	std::error_code ec;
+	while (it != hosts.end() && (asio::ip::make_address_v4(it->first, ec), !ec))
+		++it;
+	if (it == hosts.end())
+	{
+		resolveTimer.expires_after(30s);
+		resolveTimer.async_wait([this](const std::error_code& ec) {
+			if (!ec)
+				resolve(hosts.begin());
+		});
+		return;
+	}
+	resolver.async_resolve(asio::ip::udp::v4(), it->first, "", [this, it](const std::error_code& ec, asio::ip::udp::resolver::results_type results) {
+		if (ec == asio::error::operation_aborted)
+			return;
+		std::set<asio::ip::address> addresses;
+		for (const auto& result : results)
+			addresses.insert(result.endpoint().address());
+		if (ec || addresses.empty()) {
+			WARN_LOG(game, "Can't find the address of %s: %s", it->first.c_str(), ec.message().c_str());
+		}
+		else if (addresses != it->second)
+		{
+			it->second = addresses;
+			NOTICE_LOG(game, "%s is %s", it->first.c_str(), addresses.begin()->to_string().c_str());
+			if (hasMaster && addresses.count(master.address()) == 0)
+			{
+				master = { *addresses.begin(), masterPort };
+				masterSeen = {};
+			}
+		}
+		resolve(std::next(it));
+	});
+}
+
+bool OuttriggerServer::isAllowed(const asio::ip::address& address) const
+{
+	return hosts.empty() || std::any_of(hosts.begin(), hosts.end(),
+			[&](const auto& host) { return host.second.count(address) != 0; });
 }
 
 // The game treats some characters as colours and headings
@@ -851,7 +902,7 @@ static bool isGoodName(const std::string& name)
 }
 
 OuttriggerServer::OuttriggerServer(uint16_t port, asio::io_context& io_context)
-	: LobbyServer(Game::Outtrigger, port, io_context), reportTimer(io_context)
+	: LobbyServer(Game::Outtrigger, port, io_context), reportTimer(io_context), resolver(io_context), resolveTimer(io_context)
 {
 	const std::string mode = getConfig("MODE");
 	const std::string name = getConfig("OUTTRIGGER_LOBBY_NAME");
@@ -876,24 +927,32 @@ OuttriggerServer::OuttriggerServer(uint16_t port, asio::io_context& io_context)
 	if (!name.empty())
 		addLobby(name);
 	if (hasMaster)
-		master = parseEndpoint(masterServer);
+	{
+		const auto colon = masterServer.find(':');
+		const std::string port = colon == std::string::npos ? "" : masterServer.substr(colon + 1);
+		if (port.empty() || port.length() > 5 || port.find_first_not_of("0123456789") != std::string::npos
+				|| std::stoi(port) == 0 || std::stoi(port) > 0xffff || !addHost(masterServer.substr(0, colon)))
+			throw std::runtime_error("MASTER_SERVER is not an address:port or name:port: '" + masterServer + "'");
+		masterPort = (uint16_t)std::stoi(port);
+		const auto& addresses = hosts.begin()->second;
+		if (!addresses.empty())
+			master = { *addresses.begin(), masterPort };
+	}
 	if (isMaster)
 	{
-		for (const std::string& address : allowed)
-		{
-			std::error_code ec;
-			allowlist.insert(asio::ip::make_address_v4(address, ec));
-			if (ec)
-				throw std::runtime_error("ALLOWLIST: not an address: '" + address + "'");
-		}
+		for (const std::string& host : allowed)
+			if (!addHost(host))
+				throw std::runtime_error("ALLOWLIST: not an address or name: '" + host + "'");
 		std::random_device random;
 		uint32_t key[4] { random(), random(), random(), random() };
 		Blowfish_Init(&codeKey, (uint8_t *)key, sizeof(key));
 		NOTICE_LOG(game, "Master server: %s, %s can register", name.empty() ? "listing only, no lobby of its own" : ("own lobby " + name).c_str(),
-				allowlist.empty() ? "anyone" : "only the allowlist");
+				hosts.empty() ? "anyone" : "only the allowlist");
 	}
 	if (hasMaster || isMaster)
 		report();
+	if (std::any_of(hosts.begin(), hosts.end(), [](const auto& host) { return host.second.empty(); }))
+		resolve(hosts.begin());
 }
 
 // A server must send this back to be listed, so nobody can list somebody else's address
@@ -907,7 +966,7 @@ uint32_t OuttriggerServer::addressCode(const asio::ip::udp::endpoint& endpoint)
 
 void OuttriggerServer::report()
 {
-	if (hasMaster)
+	if (master.port() != 0)
 	{
 		Packet packet;
 		packet.init((Packet::Command)ReportCommand);
@@ -937,7 +996,7 @@ void OuttriggerServer::report()
 Lobby *OuttriggerServer::listServer(const std::string& name, uint32_t& status)
 {
 	status = NotAllowed;
-	if (!allowlist.empty() && allowlist.count(source.address()) == 0)
+	if (!isAllowed(source.address()))
 		return nullptr;
 	status = BadName;
 	if (!isGoodName(name))
@@ -964,7 +1023,7 @@ Lobby *OuttriggerServer::listServer(const std::string& name, uint32_t& status)
 	status = Full;
 	if (own == 0)
 	{
-		if (allowlist.empty() && sameAddress >= MaxPerAddress)
+		if (hosts.empty() && sameAddress >= MaxPerAddress)
 			return nullptr;
 		if (lobbies.size() < MaxLobbies)
 		{

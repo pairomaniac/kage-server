@@ -16,11 +16,12 @@
 # The rest is only for Outtrigger so far. The other games keep a lobby of their own.
 
 # Master server that lists the lobby. Players must be able to reach this server at the
-# address it registers from.
-#MASTER_SERVER=192.0.2.1:9092
+# address it registers from. Host names work here and in ALLOWLIST. They are looked up
+# again every 30 seconds.
+#MASTER_SERVER=master.example.com:9092
 
 # Be the master server. It has a lobby of its own only if OUTTRIGGER_LOBBY_NAME is set.
 #MODE=master
 
 # On the master: only these servers can register. Anyone can if it isn't set.
-#ALLOWLIST=198.51.100.1,203.0.113.1
+#ALLOWLIST=198.51.100.1,game.example.com
