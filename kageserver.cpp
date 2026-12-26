@@ -23,6 +23,7 @@
 #include "log.h"
 #include "asio.h"
 #include <map>
+#include <memory>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -51,6 +52,37 @@ std::string getConfig(const std::string& name)
 {
 	auto it = Config.find(name);
 	return it == Config.end() ? std::string() : it->second;
+}
+
+std::vector<std::string> getConfigList(const std::string& name)
+{
+	std::vector<std::string> list;
+	std::istringstream stream(getConfig(name));
+	std::string item;
+	while (std::getline(stream, item, ','))
+	{
+		item.erase(0, item.find_first_not_of(' '));
+		item.erase(item.find_last_not_of(' ') + 1);
+		list.push_back(item);
+	}
+	return list;
+}
+
+bool isHosted(Game game)
+{
+	static const std::map<std::string, Game> Names {
+		{ "bomberman", Game::Bomberman }, { "outtrigger", Game::Outtrigger }, { "propeller", Game::PropellerA }
+	};
+	const std::vector<std::string> games = getConfigList("GAMES");
+	bool hosted = games.empty();
+	for (const std::string& name : games)
+	{
+		auto it = Names.find(name);
+		if (it == Names.end())
+			throw std::runtime_error("GAMES can have bomberman, outtrigger and propeller, not '" + name + "'");
+		hosted |= it->second == game;
+	}
+	return hosted;
 }
 
 static void loadConfig(const std::string& path)
@@ -95,10 +127,15 @@ int main(int argc, char *argv[])
 	try {
 		BootstrapServer server(9090, io_context);
 		server.start();
-		AuthAcceptor authServer(io_context);
-		authServer.start();
-		RankAcceptor rankServer(io_context);
-		rankServer.start();
+		std::unique_ptr<AuthAcceptor> authServer;
+		std::unique_ptr<RankAcceptor> rankServer;
+		if (isHosted(Game::PropellerA))
+		{
+			authServer = std::make_unique<AuthAcceptor>(io_context);
+			authServer->start();
+			rankServer = std::make_unique<RankAcceptor>(io_context);
+			rankServer->start();
+		}
 		NOTICE_LOG(Game::None, "Kage server started");
 		try {
 			io_context.run();

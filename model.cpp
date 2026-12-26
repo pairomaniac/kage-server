@@ -169,9 +169,9 @@ void Server::read()
 
 void BootstrapServer::start()
 {
-	bombermanServer.start();
-	outtriggerServer.start();
-	propellerServer.start();
+	for (LobbyServer *server : { bombermanServer.get(), (LobbyServer *)outtriggerServer.get(), propellerServer.get() })
+		if (server != nullptr)
+			server->start();
 	Server::start();
 }
 
@@ -207,12 +207,12 @@ void BootstrapServer::handlePacket(const uint8_t *data, size_t len)
 			}
 			*/
 			uint16_t port = OUTTRIGGER_PORT;
-			LobbyServer *server = &outtriggerServer;
+			LobbyServer *server = outtriggerServer.get();
 			std::string name;
 			if (!strcmp((const char *)&data[0x10], "BombermanOnline"))
 			{
 				port = BOMBERMAN_PORT;
-				server = &bombermanServer;
+				server = bombermanServer.get();
 				name = (const char *)&data[0x38];
 				auto sep = name.find('\1');
 				if (sep != std::string::npos)
@@ -222,12 +222,18 @@ void BootstrapServer::handlePacket(const uint8_t *data, size_t len)
 			else if (!strcmp((const char *)&data[0x10], "PropellerA"))
 			{
 				port = PROPELLERA_PORT;
-				server = &propellerServer;
+				server = propellerServer.get();
 				name = (const char *)&data[0x38];	// FIXME this is the game key but no user name
 			}
 			else {
 				// Outtrigger
 				name = (const char *)&data[0x10];
+			}
+
+			if (server == nullptr)
+			{
+				INFO_LOG(Game::None, "Login ignored: %.40s isn't hosted", (const char *)&data[0x10]);
+				break;
 			}
 
 			uint32_t tmpUserId = read32(data, 4);

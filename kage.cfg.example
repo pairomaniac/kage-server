@@ -6,3 +6,6 @@
 
 # Listen on this address only
 #BIND_ADDRESS=192.0.2.1
+
+# Host only these of bomberman, outtrigger and propeller
+#GAMES=outtrigger

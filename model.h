@@ -24,6 +24,7 @@
 #include <array>
 #include <deque>
 #include <map>
+#include <memory>
 #include <chrono>
 
 class Player;
@@ -393,11 +394,14 @@ class BootstrapServer : public Server
 {
 public:
 	BootstrapServer(uint16_t port, asio::io_context& io_context)
-		: Server(port, io_context),
-		  bombermanServer(Game::Bomberman, BOMBERMAN_PORT, io_context),
-		  outtriggerServer(OUTTRIGGER_PORT, io_context),
-		  propellerServer(Game::PropellerA, PROPELLERA_PORT, io_context)
+		: Server(port, io_context)
 	{
+		if (isHosted(Game::Bomberman))
+			bombermanServer = std::make_unique<LobbyServer>(Game::Bomberman, BOMBERMAN_PORT, io_context);
+		if (isHosted(Game::Outtrigger))
+			outtriggerServer = std::make_unique<OuttriggerServer>(OUTTRIGGER_PORT, io_context);
+		if (isHosted(Game::PropellerA))
+			propellerServer = std::make_unique<LobbyServer>(Game::PropellerA, PROPELLERA_PORT, io_context);
 	}
 
 	void start();
@@ -406,9 +410,10 @@ private:
 	void handlePacket(const uint8_t *data, size_t len) override;
 
 	uint32_t nextUserId = 0x1001;
-	LobbyServer bombermanServer;
-	OuttriggerServer outtriggerServer;
-	LobbyServer propellerServer;
+	// null if not hosted
+	std::unique_ptr<LobbyServer> bombermanServer;
+	std::unique_ptr<OuttriggerServer> outtriggerServer;
+	std::unique_ptr<LobbyServer> propellerServer;
 	static constexpr uint16_t BOMBERMAN_PORT = 9091;
 	static constexpr uint16_t OUTTRIGGER_PORT = 9092;
 	static constexpr uint16_t PROPELLERA_PORT = 9093;
