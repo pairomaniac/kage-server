@@ -25,6 +25,7 @@
 #include <map>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 
 static std::map<std::string, std::string> Config;
 
@@ -46,6 +47,12 @@ void dumpData(const uint8_t *data, size_t len)
 	}
 }
 
+std::string getConfig(const std::string& name)
+{
+	auto it = Config.find(name);
+	return it == Config.end() ? std::string() : it->second;
+}
+
 static void loadConfig(const std::string& path)
 {
 	std::filebuf fb;
@@ -58,6 +65,7 @@ static void loadConfig(const std::string& path)
 	std::string line;
 	while (std::getline(istream, line))
 	{
+		line.erase(line.find_last_not_of(" \t\r") + 1);
 		if (line.empty() || line[0] == '#')
 			continue;
 		auto pos = line.find_first_of("=:");
@@ -84,17 +92,22 @@ int main(int argc, char *argv[])
 	});
 	loadConfig(argc >= 2 ? argv[1] : "kage.cfg");
 
-	BootstrapServer server(9090, io_context);
-	server.start();
-	AuthAcceptor authServer(io_context);
-	authServer.start();
-	RankAcceptor rankServer(io_context);
-	rankServer.start();
-	NOTICE_LOG(Game::None, "Kage server started");
 	try {
-		io_context.run();
+		BootstrapServer server(9090, io_context);
+		server.start();
+		AuthAcceptor authServer(io_context);
+		authServer.start();
+		RankAcceptor rankServer(io_context);
+		rankServer.start();
+		NOTICE_LOG(Game::None, "Kage server started");
+		try {
+			io_context.run();
+		} catch (const std::exception& e) {
+			ERROR_LOG(Game::None, "Uncaught exception: %s", e.what());
+		}
 	} catch (const std::exception& e) {
-		ERROR_LOG(Game::None, "Uncaught exception: %s", e.what());
+		ERROR_LOG(Game::None, "Can't start: %s", e.what());
+		return 1;
 	}
 	NOTICE_LOG(Game::None, "Kage server stopped");
 

@@ -1,0 +1,8 @@
+# Copy to kage.cfg in the folder the server is started from, or give the file's path
+# as the argument. Every setting is optional.
+
+# Discord webhook for notifications
+#DISCORD_WEBHOOK=https://discord.com/api/webhooks/...
+
+# Listen on this address only
+#BIND_ADDRESS=192.0.2.1
